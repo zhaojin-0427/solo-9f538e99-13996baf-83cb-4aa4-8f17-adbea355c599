@@ -12,6 +12,12 @@
 </div>
 {% endif %}
 
+{% if list_end_message %}
+<div class="flash error" role="alert" data-list-ended="{{ list_end_code }}">
+  🛑 <b>旧补判清单已结束：</b>{{ list_end_message }}
+</div>
+{% endif %}
+
 {% if verdict %}
 <div class="panel locked">
   <h2 style="margin-top:0">✅ 已确认（每卡仅一次，锁定）</h2>
@@ -49,7 +55,7 @@
 {% endif %}
 
 <h2>① 读卡员录入读数</h2>
-<p class="muted">每条读数带编号（自动递增）、站号、发令后秒数。两种来源分别录入；多余读数之后可跳过。读卡员补录后，裁判区会按数据库最新读数重新核算。</p>
+<p class="muted">每条读数带编号（自动递增）、站号、发令后秒数。两种来源分别录入；多余读数之后可跳过。读卡员可随时补录：裁判正在翻看的分页清单仍沿用打开时读数，裁判点“重新核对”才纳入新读数；最终确认时后端一律按库内最新入账读数核验所选备份与站次。</p>
 
 <div class="panel">
   <h3 style="margin-top:0"><span class="tag card">指卡</span> 读数（{{ card_readings|length }} 条）</h3>
@@ -98,43 +104,99 @@
 </div>
 
 {% if not verdict and route %}
-<h2>② 裁判核对与确认</h2>
+<h2>② 裁判核对与确认（补判建议分页）</h2>
 {% if role != 'referee' %}
-  <div class="flash info">你当前是读卡员身份，可录入与核对；确认操作请点击右上角切换为<b>裁判</b>。</div>
+  <div class="flash info">你当前是读卡员身份，可录入与核对；确认操作请点击右上角切换为<b>裁判</b>。翻页与“重新核对”可正常使用。</div>
 {% endif %}
 
 <div class="panel">
-  {% if finger_ok %}
-    <p>✅ 仅凭指卡读数即可按时间严格递增认定整条路线（多余读数自动跳过）。</p>
-    <form method="post" action="{{ url_for('main.adjudicate', card_no=card_no) }}">
-      <button class="green" type="submit" {% if role!='referee' %}disabled{% endif %}>裁判确认（纯指卡）</button>
+  {% if list_end_message %}
+    <p class="muted">本次翻页所用的旧清单已按上述原因结束，页面不再展示旧建议。</p>
+    <form method="post" action="{{ url_for('main.review_refresh', card_no=card_no) }}">
+      <button class="green" type="submit">🔄 重新核对：按最新读数打开新清单（第 1 页）</button>
     </form>
-  {% else %}
-    <p>❌ 仅凭指卡凑不齐路线。下列是<b>单条即可补齐</b>的站点备份及可补站次（已按最新读数核算）：</p>
-    {% if suggestions %}
-    <table>
-      <thead><tr><th>备份读数</th><th>站号</th><th>秒数</th><th>可补站次</th><th>确认</th></tr></thead>
-      <tbody>
-      {% for s in suggestions %}
-        <tr>
-          <td>备份 #{{ s.backup.seq_no }}（id {{ s.backup.id }}）</td>
-          <td>{{ s.backup.station }}</td>
-          <td>{{ s.backup.seconds }}s</td>
-          <td>第 {{ s.position }} 站次</td>
-          <td>
-            <form class="inline" method="post" action="{{ url_for('main.adjudicate', card_no=card_no) }}">
-              <input type="hidden" name="backup_id" value="{{ s.backup.id }}">
-              <input type="hidden" name="position" value="{{ s.position }}">
-              <button class="green" type="submit" {% if role!='referee' %}disabled{% endif %}>选此项确认</button>
-            </form>
-          </td>
-        </tr>
-      {% endfor %}
-      </tbody>
-    </table>
+  {% elif review %}
+    <div class="review-meta">
+      <p class="muted" style="margin:4px 0">
+        清单打开时间 {{ review.created_at }}；翻页沿用<b>首次打开时的读数</b>，
+        排序为 <b>站次 → 秒数 → 备份编号</b>，每页最多 {{ page_size }} 条；
+        各页合起来是原规则下的全部可用项。
+      </p>
+      <form class="inline" method="post" action="{{ url_for('main.review_refresh', card_no=card_no) }}">
+        <button class="gray" type="submit">🔄 重新核对（纳入读卡员新补录）</button>
+      </form>
+      {% if new_card_count or new_backup_count %}
+      <div class="flash info" style="margin-top:8px">
+        清单打开后库内新增读数：指卡 {{ new_card_count }} 条、站点备份 {{ new_backup_count }} 条。
+        当前页与后续翻页仍按打开时读数；点“重新核对”后才纳入新读数。
+      </div>
+      {% endif %}
+    </div>
+
+    {% if snapshot_finger_ok %}
+      <p>✅ 仅凭指卡读数即可按时间严格递增认定整条路线（多余读数自动跳过）。</p>
+      <form method="post" action="{{ url_for('main.adjudicate', card_no=card_no) }}">
+        <button class="green" type="submit" {% if role!='referee' %}disabled{% endif %}>裁判确认（纯指卡）</button>
+      </form>
+    {% elif page_items %}
+      <p>❌ 仅凭指卡凑不齐路线。下列是<b>单条即可补齐</b>的站点备份：
+         本页为第 <b>{{ page_no }}</b> 页，共 {{ page_items|length }} 条（每页上限 {{ page_size }}）。</p>
+      <table class="suggestion-table" data-page="{{ page_no }}" data-page-size="{{ page_size }}">
+        <thead><tr><th>备份读数</th><th>站号</th><th>秒数</th><th>可补站次</th><th>确认</th></tr></thead>
+        <tbody>
+        {% for s in page_items %}
+          <tr class="suggestion-row"
+              data-backup-id="{{ s.backup.id }}"
+              data-position="{{ s.position }}"
+              data-sort-position="{{ s.position }}"
+              data-sort-seconds="{{ s.backup.seconds }}"
+              data-sort-seq="{{ s.backup.seq_no }}">
+            <td>备份 #{{ s.backup.seq_no }}（id {{ s.backup.id }}）</td>
+            <td>{{ s.backup.station }}</td>
+            <td>{{ s.backup.seconds }}s</td>
+            <td>第 {{ s.position }} 站次</td>
+            <td>
+              <form class="inline" method="post" action="{{ url_for('main.adjudicate', card_no=card_no) }}">
+                <input type="hidden" name="backup_id" value="{{ s.backup.id }}">
+                <input type="hidden" name="position" value="{{ s.position }}">
+                <button class="green" type="submit" {% if role!='referee' %}disabled{% endif %}>选此项确认</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+
+      {% set pager_base = url_for('main.card_detail', card_no=card_no, list=review.token) %}
+      <nav class="pager" aria-label="补判建议分页">
+        {% if page_no > 1 %}
+          <a class="btn" href="{{ pager_base }}&page=1">⏮ 首页</a>
+          <a class="btn" href="{{ pager_base }}&page={{ page_no - 1 }}">← 上一页</a>
+        {% endif %}
+        <span class="pager-info">第 <b>{{ page_no }}</b> 页 · 每页最多 {{ page_size }} 条
+          {% if has_next %} · 后面还有页{% else %} · 本页之后暂无更多{% endif %}
+        </span>
+        {% if has_next %}
+          <a class="btn" href="{{ pager_base }}&page={{ page_no + 1 }}">下一页 →</a>
+        {% endif %}
+        <form class="inline pager-jump" method="get" action="{{ url_for('main.card_detail', card_no=card_no) }}">
+          <input type="hidden" name="list" value="{{ review.token }}">
+          <input name="page" type="number" min="1" value="{{ page_no }}" aria-label="跳转到指定页">
+          <button class="gray" type="submit">跳页</button>
+        </form>
+      </nav>
+      <p class="muted">提交时后端只核验所选备份与站次，并以提交时刻库内入账读数为准；若指卡已足够或该项失效，将退回并提示重新核对。</p>
+    {% elif page_overshoot %}
+      <div class="flash error">第 {{ page_no }} 页没有条目（超出清单页数）。请返回前面的页，或点“重新核对”。</div>
+      <p><a class="btn" href="{{ url_for('main.card_detail', card_no=card_no, list=review.token, page=1) }}">回到第 1 页</a></p>
     {% else %}
-      <div class="flash error">没有任何单条备份能补齐当前路线：可能缺备份、时间无法严格递增，或读卡员补录后原选项已失效。退回，等待补录。</div>
+      <div class="flash error">没有任何单条备份能补齐当前清单：可能缺备份、时间无法严格递增，或读卡员补录后原选项已失效。请等待补录后点“重新核对”。</div>
     {% endif %}
+  {% else %}
+    <p>补判清单尚未打开。打开时会按当前读数建立快照并只生成第 1 页（每页最多 {{ page_size }} 条）。</p>
+    <form method="post" action="{{ url_for('main.review_refresh', card_no=card_no) }}">
+      <button class="green" type="submit">打开补判清单</button>
+    </form>
   {% endif %}
 </div>
 {% endif %}

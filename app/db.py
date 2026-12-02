@@ -55,6 +55,23 @@ CREATE TABLE IF NOT EXISTS adjudication_log (
     reason      TEXT NOT NULL,
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- 补判建议分页清单的“首次打开”读数快照：
+-- 翻页始终按此快照演算；裁判点“重新核对”才新建快照纳入最新读数。
+-- 路线指纹用于发现打开后站序被整体替换。
+CREATE TABLE IF NOT EXISTS review_snapshot (
+    token        TEXT PRIMARY KEY,          -- 随机清单令牌，出现在分页链接中
+    card_no      TEXT NOT NULL,
+    route_sig    TEXT NOT NULL,             -- 打开时路线的 sha256 指纹
+    route_json   TEXT NOT NULL,             -- 打开时有序站号列表
+    card_json    TEXT NOT NULL,             -- 打开时指卡读数快照
+    backup_json  TEXT NOT NULL,             -- 打开时站点备份读数快照
+    created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (card_no) REFERENCES card(card_no)
+);
+
+CREATE INDEX IF NOT EXISTS idx_review_snapshot_card
+    ON review_snapshot(card_no, created_at);
 """
 
 
